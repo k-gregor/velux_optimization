@@ -101,7 +101,21 @@ with c5:
 
 remaining = [c for c in cols if c not in used and c != area_col]
 numeric_remaining = [c for c in remaining if pd.api.types.is_numeric_dtype(df[c])]
-managements = st.multiselect("Management columns", remaining, default=numeric_remaining)
+managements = st.multiselect("Management columns", remaining, default=numeric_remaining, key="managements")
+
+
+def management_chip_css(managements):
+    """Colours the selected chips like the pie slices: the n-th selected column gets the n-th chart colour."""
+    rules = []
+    for i, rgba in enumerate(mp.default_colors(managements, st.get_option("theme.chartCategoricalColors")).values()):
+        r, g, b = rgba[:3]
+        text = "#000000" if 0.299 * r + 0.587 * g + 0.114 * b > 150 else "#FFFFFF"  # readable on light and dark colours
+        rules.append(f'.st-key-managements [data-baseweb="tag"]:nth-child({i + 1}) '
+                     f'{{ background-color: rgb({r},{g},{b}) !important; color: {text} !important; }}')
+    return "\n".join(rules)
+
+
+st.html(f"<style>{management_chip_css(managements)}</style>")
 if len(managements) < 2 or len(used) < 4:
     st.info("Select distinct columns for the four roles and at least two management columns.")
     st.stop()
