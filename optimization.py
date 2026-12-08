@@ -1,4 +1,5 @@
 import numpy as np
+from scipy import sparse
 from scipy.optimize import linprog
 import pandas as pd
 
@@ -32,7 +33,88 @@ def prepare_for_optimization(gc_data, location_names, scenario_name):
     return convert_to_optimizer_input(normalized_gc_data, location_names=location_names, scenario_variable_name=scenario_name)
 
 
-def optimize_gridcell(gc_data_for_optimizer, location, location_names, management_options, climate_scenarios, es, scenario_columnname, es_columnname, es_weights=None):
+class InfeasibleConstraintsError(Exception):
+    pass
+
+
+def es_min_constraint_rows(es_vals, es, n_scenarios, es_min_constraints):
+    """Optional lower bounds on the (normalized) score of single ecosystem services, enforced in every climate
+    scenario. Rows of es_vals are ordered ES-major, scenario-minor. Returns None if no bound is active."""
+    rows, rhs = [], []
+    for i, e in enumerate(es):
+        if es_min_constraints and es_min_constraints.get(e, 0) > 0:
+            for j in range(n_scenarios):
+                rows.append(es_vals[i * n_scenarios + j])
+                rhs.append(es_min_constraints[e])
+    return {'lhs': np.array(rows), 'rhs': rhs} if rows else None
+
+
+def build_global_lp(es_vals, es, rcps, es_weights, global_constraints, es_min_constraints=None):
+    """
+    One sparse LP over all grid cells. Each cell keeps its own block of variables [z, w_1..w_k]; the blocks are only
+    coupled by one row per global constraint and climate scenario:
+    sum over cells and managements of coefficient * w  >= (or <=)  bound.
+    The objective is the sum of all z, so without an active global constraint every cell gets its independent optimum.
+
+    :param es_vals: normalized values of dimension (#cells, #es * #scenarios, #managements), ES-major, scenario-minor
+    :param global_constraints: list of (coefficients, sense, bound) with sense '>=' or '<='.
+                               coefficients has dimension (#cells, #scenarios, #managements): contribution to the
+                               regional total if the whole cell is given to that management, e.g. area * raw harvest
+    :return: dict of keyword arguments for linprog
+    """
+    n_cells, _, n_man = es_vals.shape
+    n_col = n_man + 1  # z plus the managements
+
+    objs, ineq_blocks, rhs_ineqs, eq_blocks, rhs_eqs, bounds = [], [], [], [], [], []
+    for c in range(n_cells):
+        obj, lhs_ineq, rhs_ineq, lhs_eq, rhs_eq, bound = get_optimization_inputs_for_gridcell_general_min_max_distance(
+            es_vals[c], rcps, es_weights,
+            additional_constraints=es_min_constraint_rows(es_vals[c], es, len(rcps), es_min_constraints))
+        objs.append(obj)
+        ineq_blocks.append(sparse.coo_matrix(lhs_ineq))
+        rhs_ineqs.append(rhs_ineq)
+        eq_blocks.append(sparse.coo_matrix(np.array(lhs_eq)))
+        rhs_eqs.append(rhs_eq)
+        bounds.extend(bound)
+
+    # the coupling rows in the form "<= rhs" (">=" is multiplied by -1)
+    coupling_blocks, coupling_rhs = [], []
+    for coefficients, sense, bound in global_constraints:
+        assert sense in ('>=', '<='), "unknown constraint type " + str(sense)
+        sign = -1 if sense == '>=' else 1
+        # totals can be of the order 1e11, so every row is rescaled to keep the matrix well conditioned
+        scale = abs(bound) or np.abs(coefficients).max(axis=2).sum(axis=0).max() or 1.0
+        block = np.zeros((len(rcps), n_cells, n_col))
+        block[:, :, 1:] = sign * np.transpose(coefficients, (1, 0, 2)) / scale
+        coupling_blocks.append(sparse.csr_matrix(block.reshape(len(rcps), n_cells * n_col)))
+        coupling_rhs.append(np.full(len(rcps), sign * bound / scale))
+
+    return dict(
+        c=np.concatenate(objs),
+        A_ub=sparse.vstack([sparse.block_diag(ineq_blocks)] + coupling_blocks, format="csc"),
+        b_ub=np.concatenate(rhs_ineqs + coupling_rhs),
+        A_eq=sparse.block_diag(eq_blocks, format="csc"),
+        b_eq=np.concatenate(rhs_eqs),
+        bounds=bounds,
+    )
+
+
+def optimize_all_gridcells(es_vals, es, rcps, es_weights, global_constraints, es_min_constraints=None):
+    """Solves the LP of build_global_lp. Returns the portfolios with dimension (#cells, #managements)."""
+    lp = build_global_lp(es_vals, es, rcps, es_weights, global_constraints, es_min_constraints)
+    result = linprog(method="highs-ipm", **lp)
+    if result.status == 2:
+        raise InfeasibleConstraintsError("the constraints cannot be satisfied for the region as a whole")
+    assert result.success, "Global optimization failed: " + result.message
+
+    portfolios = result.x.reshape(es_vals.shape[0], es_vals.shape[2] + 1)[:, 1:].copy()
+    portfolios[np.abs(portfolios) < TOLERANCE] = 0.0
+    assert np.all(np.abs(portfolios.sum(axis=1) - 1) < TOLERANCE), "Not all portfolios sum to 1"
+    assert np.all(portfolios >= 0), "negative portfolio values"
+    return portfolios
+
+
+def optimize_gridcell(gc_data_for_optimizer, location, location_names, management_options, climate_scenarios, es, scenario_columnname, es_columnname, es_weights=None, es_min_constraints=None):
     gc_data_for_optimizer = gc_data_for_optimizer[gc_data_for_optimizer[scenario_columnname].isin(climate_scenarios)]
 
     gc_data_for_optimizer[scenario_columnname] = pd.Categorical(
@@ -56,8 +138,12 @@ def optimize_gridcell(gc_data_for_optimizer, location, location_names, managemen
 
     raw_optimizer_data = gc_data_for_optimizer.loc[:, management_options].to_numpy()
 
-    opt_result = solve_optimization_for_gridcell_general_min_max_distance(raw_optimizer_data, rcps=climate_scenarios, es_weights=es_weights)
+    additional_constraints = es_min_constraint_rows(raw_optimizer_data, es, n_climate_scenarios, es_min_constraints)
 
+    opt_result = solve_optimization_for_gridcell_general_min_max_distance(raw_optimizer_data, rcps=climate_scenarios, es_weights=es_weights, additional_constraints=additional_constraints)
+
+    if not opt_result.success and additional_constraints is not None:
+        raise InfeasibleConstraintsError("Constraints cannot be satisfied for gc " + str(location))
     assert opt_result.success == True, "Optimization failed for gc " + str(location)
 
     portfolio = opt_result.x[1:]

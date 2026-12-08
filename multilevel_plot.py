@@ -4,13 +4,23 @@ import pandas as pd
 import json
 
 PALETTE = [
-    (31, 119, 180), (255, 127, 14), (44, 160, 44), (214, 39, 40), (148, 103, 189),
-    (140, 86, 75), (227, 119, 194), (127, 127, 127), (188, 189, 34), (23, 190, 207),
+    "#1F77B4", "#FF7F0E", "#2CA02C", "#D62728", "#9467BD",
+    "#8C564B", "#E377C2", "#7F7F7F", "#BCBD22", "#17BECF",
 ]
+MAP_STYLE = "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json"
 
 
-def default_colors(managements):
-    return {m: list(PALETTE[i % len(PALETTE)]) + [220] for i, m in enumerate(managements)}
+def hex_to_rgb(color):
+    color = color.lstrip("#")
+    if len(color) == 3:
+        color = "".join(c * 2 for c in color)
+    return [int(color[i:i + 2], 16) for i in (0, 2, 4)]
+
+
+def default_colors(managements, palette=None, opacity=0.86):
+    """RGBA lists (as deck.gl wants them) per management, from a list of hex colours."""
+    palette = palette or PALETTE
+    return {m: hex_to_rgb(palette[i % len(palette)]) + [round(255 * opacity)] for i, m in enumerate(managements)}
 
 
 def _pie_polygons(lon, lat, shares, radius_km):
@@ -62,10 +72,12 @@ _HTML = """<!DOCTYPE html><html><head><meta charset="utf-8">
 <script src="https://unpkg.com/maplibre-gl@2.4.0/dist/maplibre-gl.js"></script>
 <link href="https://unpkg.com/maplibre-gl@2.4.0/dist/maplibre-gl.css" rel="stylesheet"/>
 <style>html,body{margin:0;height:100%;} #map{position:absolute;inset:0;}
-#zoom{position:absolute;left:8px;bottom:8px;z-index:5;background:#fffc;padding:2px 6px;font:12px sans-serif;border-radius:3px;}</style>
+#zoom{position:absolute;left:8px;bottom:8px;z-index:5;}</style>
+<style>__CSS__</style>
 </head><body><div id="map"></div><div id="zoom"></div><script>
 const LEVELS = __LEVELS__;           // [{name, minZoom, maxZoom, slices, radars}]
 const INITIAL = __VIEW__;
+const RADAR_COLOR = __RADAR_COLOR__, RADAR_WIDTH = __RADAR_WIDTH__;
 function makeLayers(zoom) {
   const layers = [];
   for (const lv of LEVELS) {
@@ -74,8 +86,8 @@ function makeLayers(zoom) {
     layers.push(new deck.PolygonLayer({id: 'pie_' + lv.name, data: lv.slices, getPolygon: d => d.polygon,
       getFillColor: d => d.color, pickable: true, autoHighlight: true}));
     if (lv.radars.length) layers.push(new deck.PolygonLayer({id: 'radar_' + lv.name, data: lv.radars,
-      getPolygon: d => d.polygon, filled: false, stroked: true, getLineColor: [0,0,0], lineWidthUnits: 'pixels',
-      getLineWidth: 1.5, pickable: true}));
+      getPolygon: d => d.polygon, filled: false, stroked: true, getLineColor: RADAR_COLOR, lineWidthUnits: 'pixels',
+      getLineWidth: RADAR_WIDTH, pickable: true}));
   }
   return layers;
 }
@@ -84,7 +96,7 @@ function show(z) { zoomLabel.textContent = 'zoom ' + z.toFixed(1); }
 show(INITIAL.zoom);
 const d = new deck.DeckGL({
   container: 'map', mapLib: maplibregl,
-  mapStyle: 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json',
+  mapStyle: __MAP_STYLE__,
   initialViewState: INITIAL, controller: true, layers: makeLayers(INITIAL.zoom),
   onViewStateChange: ({viewState}) => { show(viewState.zoom); d.setProps({layers: makeLayers(viewState.zoom)}); },
   getTooltip: ({object}) => object && (object.name + '\\n' + object.slice + ': ' + object.value),
@@ -93,9 +105,11 @@ const d = new deck.DeckGL({
 
 
 def multilevel_html(cells, states, countries, managements, colors, es_list, cell_radius_km,
-                    show_radar=True, zoom_cells=6.0, zoom_states=4.0):
+                    show_radar=True, zoom_cells=6.0, zoom_states=4.0, map_style=MAP_STYLE, css="",
+                    radar_color="#000000", radar_line_width=1.5):
     """Standalone deck.gl page (for st.components.v1.html). Zoom switching happens in the browser:
-    cells at zoom >= zoom_cells, states in [zoom_states, zoom_cells), countries below zoom_states."""
+    cells at zoom >= zoom_cells, states in [zoom_states, zoom_cells), countries below zoom_states.
+    css is added to the page as a style sheet."""
     levels = [
         ("cell", zoom_cells, 30, cells, cell_radius_km),
         ("state", zoom_states, zoom_cells, states, 60),
@@ -107,4 +121,10 @@ def multilevel_html(cells, states, countries, managements, colors, es_list, cell
                         **_records_for_level(df, managements, colors, es_list, radius, show_radar)})
     view = {"latitude": float(cells["lat"].mean()), "longitude": float(cells["lon"].mean()),
             "zoom": zoom_cells + 1, "pitch": 0, "bearing": 0}
-    return _HTML.replace("__LEVELS__", json.dumps(payload)).replace("__VIEW__", json.dumps(view))
+    replacements = {"__CSS__": css.replace("</", "<\\/"), "__MAP_STYLE__": json.dumps(map_style),
+                    "__RADAR_COLOR__": json.dumps(hex_to_rgb(radar_color)), "__RADAR_WIDTH__": json.dumps(radar_line_width),
+                    "__VIEW__": json.dumps(view), "__LEVELS__": json.dumps(payload)}
+    html = _HTML
+    for key, value in replacements.items():
+        html = html.replace(key, value)
+    return html

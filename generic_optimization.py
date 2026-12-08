@@ -54,10 +54,59 @@ def drop_incomplete_cells(data, scenarios, es_list):
     return data[data["unit"].isin(complete)], len(counts) - len(complete)
 
 
-def run_optimization(data, managements, scenarios, es_weights, progress=None):
+def prepare_area_totals(df, lon, lat, scenario, es, managements, es_name, area):
+    """Area-weighted raw (not normalized) values of the service `es_name`: area * value, i.e. the contribution of a
+    cell to the regional total if it is completely given to that management.
+    Returns a DataFrame indexed by (unit, scenario) with one column per management."""
+    data = df[df[es].astype(str) == es_name]
+    values = data[managements].apply(pd.to_numeric, errors="coerce").mul(pd.to_numeric(data[area], errors="coerce"), axis=0)
+    values.index = pd.MultiIndex.from_arrays(
+        [data[lon].astype(str) + "|" + data[lat].astype(str), data[scenario].astype(str)], names=["unit", "scenario"])
+    values = values.dropna()
+    return values[~values.index.duplicated()]
+
+
+def total_range(totals, scenarios):
+    """Per scenario the smallest and largest regional total if every cell picked its extreme management."""
+    return {s: (float(totals.xs(s, level="scenario").min(axis=1).sum()),
+                float(totals.xs(s, level="scenario").max(axis=1).sum())) for s in scenarios}
+
+
+def _run_global(data, managements, scenarios, es_list, weights, global_constraints, es_min_constraints):
+    ordered = data.assign(es_order=pd.Categorical(data["ES"], categories=es_list, ordered=True),
+                          scenario_order=pd.Categorical(data["scenario"], categories=scenarios, ordered=True))
+    ordered = ordered.sort_values(["unit", "es_order", "scenario_order"])
+    units = ordered["unit"].unique()
+    es_vals = ordered[managements].to_numpy().reshape(len(units), len(es_list) * len(scenarios), len(managements))
+
+    index = pd.MultiIndex.from_product([units, scenarios], names=["unit", "scenario"])
+    lp_constraints = []
+    for constraint in global_constraints:
+        coefficients = constraint["totals"].reindex(index)[managements].to_numpy()
+        assert not np.isnan(coefficients).any(), "Some grid cells have no values for a global constraint"
+        coefficients = coefficients.reshape(len(units), len(scenarios), len(managements))
+        lp_constraints.append((coefficients, constraint["sense"], constraint["value"]))
+
+    portfolios = opt.optimize_all_gridcells(es_vals, es_list, scenarios, weights, lp_constraints, es_min_constraints)
+    return pd.DataFrame(portfolios, index=pd.Index(units, name="unit"), columns=managements)
+
+
+def total_per_scenario(portfolios, totals, scenarios):
+    """Regional total per climate scenario for portfolios indexed by unit."""
+    return {s: float((totals.xs(s, level="scenario").reindex(portfolios.index) * portfolios)
+                     .sum(axis=1, skipna=False).sum(skipna=False)) for s in scenarios}
+
+
+def run_optimization(data, managements, scenarios, es_weights, progress=None, es_min_constraints=None,
+                     global_constraints=None):
     """
     :param data: output of prepare_data (already filtered by drop_incomplete_cells)
     :param es_weights: dict ES -> weight (>= 0, not all zero)
+    :param es_min_constraints: dict ES -> minimum normalized score (0..1) required in every scenario; only values > 0 are used
+    :param global_constraints: optional list of dict(totals=output of prepare_area_totals, sense='>=' or '<=',
+                               value=float). The regional total must satisfy each of them in every scenario; all
+                               cells are then solved in one sparse LP. The achieved totals (one dict scenario -> total
+                               per constraint) are returned in result.attrs["totals"].
     :return: DataFrame with one row per location (Lon/Lat): lon, lat, portfolio shares per management, and the
              worst-case (over climate scenarios) weighted ES score per ES. Units sharing a location are averaged.
     """
@@ -65,25 +114,31 @@ def run_optimization(data, managements, scenarios, es_weights, progress=None):
     weights = np.array([es_weights[e] for e in es_list], dtype=float)
     weights /= weights.sum()
 
-    portfolios = {}
-    groups = data.groupby("unit", sort=False)
-    n = groups.ngroups
-    for i, (unit, gc) in enumerate(groups):
-        portfolios[unit] = opt.optimize_gridcell(
-            gc.copy(), unit,
-            location_names=["unit"],
-            management_options=managements,
-            climate_scenarios=scenarios,
-            es=es_list,
-            scenario_columnname="scenario",
-            es_columnname="ES",
-            es_weights=weights,
-        )
-        if progress is not None and (i % 20 == 0 or i == n - 1):
-            progress((i + 1) / n)
+    achieved = None
+    if global_constraints:
+        port = _run_global(data, managements, scenarios, es_list, weights, global_constraints, es_min_constraints)
+        achieved = [total_per_scenario(port, c["totals"], scenarios) for c in global_constraints]
+    else:
+        portfolios = {}
+        groups = data.groupby("unit", sort=False)
+        n = groups.ngroups
+        for i, (unit, gc) in enumerate(groups):
+            portfolios[unit] = opt.optimize_gridcell(
+                gc.copy(), unit,
+                location_names=["unit"],
+                management_options=managements,
+                climate_scenarios=scenarios,
+                es=es_list,
+                scenario_columnname="scenario",
+                es_columnname="ES",
+                es_weights=weights,
+                es_min_constraints=es_min_constraints,
+            )
+            if progress is not None and (i % 20 == 0 or i == n - 1):
+                progress((i + 1) / n)
 
-    port = pd.DataFrame.from_dict(portfolios, orient="index")
-    port.index.name = "unit"
+        port = pd.DataFrame.from_dict(portfolios, orient="index")
+        port.index.name = "unit"
 
     # achieved score per unit/scenario/ES = sum_m share_m * normalized value_m; the worst scenario counts
     merged = data.merge(port.reset_index(), on="unit", suffixes=("", "_w"))
@@ -95,6 +150,8 @@ def run_optimization(data, managements, scenarios, es_weights, progress=None):
     per_unit = locations.join(port).join(scores)
     result = per_unit.groupby(["Lon", "Lat"]).mean().reset_index().rename(columns={"Lon": "lon", "Lat": "lat"})
     result["n_units"] = per_unit.groupby(["Lon", "Lat"]).size().to_numpy()
+    if achieved is not None:
+        result.attrs["totals"] = achieved
     return result
 
 
