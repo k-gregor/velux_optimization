@@ -1,0 +1,11 @@
+# Branding that Streamlit's theme does not cover. Colours are in ../.streamlit/config.toml.
+
+title = "3FOR | Robust forest optimization"
+page_icon = "🌲"        # browser tab icon; the logo itself is too detailed for a favicon (styleguide: never crop it)
+logo = "branding/logo.png"   # 3FOR logo (colour, RGB) from the styleguide; branding/logo.svg is the vector original
+logo_width = 120        # pixels; the logo is shown left of the title
+
+# Light basemap keeps the styleguide colours of the pies readable.
+map_style = "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json"
+pie_opacity = 0.86      # 0 (invisible) to 1 (opaque)
+radar_line_width = 1.5  # pixels

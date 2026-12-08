@@ -1,0 +1,59 @@
+# Look of the Streamlit app. Streamlit reads this file automatically (it must stay in .streamlit/).
+# Every option: https://docs.streamlit.io/develop/api-reference/configuration/config.toml#theme
+# Colours and fonts follow the 3FOR styleguide (see branding/style.css).
+
+[server]
+enableStaticServing = true             # serves static/ (the font files) at app/static/
+
+[theme]
+base = "light"
+primaryColor = "#43692d"             # 3FOR dark green, same as the headings; buttons, sliders, selected items, progress bar
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F0F2F6" # inputs, expanders, code blocks
+textColor = "#31333F"                # also used for the radar outline on the map
+linkColor = "#0068C9"
+borderColor = "#D6D6D9"
+font = "IBM Plex Sans, sans-serif"   # declared in [[theme.fontFaces]] below
+headingFont = "IBM Plex Sans, sans-serif"
+headingFontWeights = [600, 600, 600, 600, 600, 600]  # styleguide: headlines in Semibold
+codeFont = "IBM Plex Mono, monospace"
+baseRadius = "0.5rem"
+
+# Colours of the management options (pie slices and legend), used in this order;
+# with more managements than colours the list starts over.
+chartCategoricalColors = [
+    "#1F77B4", "#FF7F0E", "#2CA02C", "#D62728", "#9467BD",
+    "#8C564B", "#E377C2", "#7F7F7F", "#BCBD22", "#17BECF",
+]
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/IBMPlexSans-Regular.ttf"
+weight = 400
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/IBMPlexSans-Italic.ttf"
+weight = 400
+style = "italic"
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/IBMPlexSans-Medium.ttf"
+weight = 500
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/IBMPlexSans-SemiBold.ttf"
+weight = 600
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/IBMPlexSans-SemiBoldItalic.ttf"
+weight = 600
+style = "italic"
+
+[[theme.fontFaces]]
+family = "IBM Plex Mono"
+url = "app/static/IBMPlexMono-Regular.ttf"
+weight = 400

@@ -1,0 +1,32 @@
+/* 3FOR branding. Added to the app page and to the map (a separate page in an iframe),
+   hence the @font-face here: the map iframe does not get the fonts from config.toml. */
+
+@font-face { font-family: "IBM Plex Sans"; font-weight: 400; src: url("app/static/IBMPlexSans-Regular.ttf"); }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 600; src: url("app/static/IBMPlexSans-SemiBold.ttf"); }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 400; font-style: italic; src: url("app/static/IBMPlexSans-Italic.ttf"); }
+
+/* Styleguide: headlines in IBM Plex Sans Semibold, dark green (same green as primaryColor in config.toml).
+   !important because Streamlit's own heading styles are more specific than a plain h1 selector. */
+h1, h2, h3 {
+  color: #43692d !important;
+  font-family: "IBM Plex Sans", sans-serif;
+  font-weight: 600;
+}
+
+/* Map page (iframe): body text in IBM Plex Sans as well */
+body {
+  font-family: "IBM Plex Sans", sans-serif;
+}
+
+/* Zoom label in the lower left corner of the map */
+#zoom {
+  background: #ffffffcc;
+  padding: 2px 6px;
+  font: 12px "IBM Plex Sans", sans-serif;
+  border-radius: 3px;
+}
+
+/* Map tooltip */
+.deck-tooltip {
+  font-family: "IBM Plex Sans", sans-serif;
+}
