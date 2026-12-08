@@ -110,7 +110,9 @@ def management_chip_css(managements):
     for i, rgba in enumerate(mp.default_colors(managements, st.get_option("theme.chartCategoricalColors")).values()):
         r, g, b = rgba[:3]
         text = "#000000" if 0.299 * r + 0.587 * g + 0.114 * b > 150 else "#FFFFFF"  # readable on light and dark colours
-        rules.append(f'.st-key-managements [data-baseweb="tag"]:nth-child({i + 1}) '
+        # Chips are BaseWeb tags up to Streamlit 1.5x and carry data-tag-index in newer versions; match both.
+        rules.append(f'.st-key-managements [data-baseweb="tag"]:nth-child({i + 1}), '
+                     f'.st-key-managements [data-tag-index="{i}"] '
                      f'{{ background-color: rgb({r},{g},{b}) !important; color: {text} !important; }}')
     return "\n".join(rules)
 

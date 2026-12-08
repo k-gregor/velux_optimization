@@ -1,4 +1,4 @@
-streamlit
+streamlit==1.55.0  # same as the local velux_opt env; newer versions change the page structure that the CSS relies on
 numpy
 pandas
 scipy
